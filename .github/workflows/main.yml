@@ -1,0 +1,50 @@
+name: Build Samarth APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: |
+          ZIP=$(find . -maxdepth 1 -iname '*.zip' | head -n 1)
+          test -n "$ZIP" || { echo "No ZIP file found in the repository root"; exit 1; }
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/src"
+          SETTINGS=$(find "$RUNNER_TEMP/src" -name settings.gradle.kts | head -n 1)
+          test -n "$SETTINGS" || { echo "settings.gradle.kts not found inside the ZIP"; exit 1; }
+          echo "PROJECT=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build APK
+        run: |
+          set -o pipefail
+          cd "$PROJECT"
+          gradle assembleSideloadDebug --stacktrace --no-daemon 2>&1 | tee "$RUNNER_TEMP/build-log.txt"
+
+      - name: Show errors
+        if: failure()
+        run: grep -E "^e:|error:|What went wrong" -A3 "$RUNNER_TEMP/build-log.txt" | head -n 80 || true
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: samarth-apk
+          path: ${{ env.PROJECT }}/app/build/outputs/apk/sideload/debug/*.apk
+          if-no-files-found: error
